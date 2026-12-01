@@ -17,7 +17,7 @@ from agent.i18n import t
 from agent import terminal_image
 from agent.pet import render as pet_render
 from hermes_cli.banner import _format_context_length
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 _SB = "class:status-bar"
 _DIM = "class:status-bar-dim"
@@ -1045,7 +1045,7 @@ class CLIStatusBarMixin:
                 self._status_bar_plugin_refresh_running = False
                 self._status_bar_plugin_refresh_thread = None
 
-    def _get_status_bar_plugin_values(self) -> List[str]:
+    def _get_status_bar_plugin_values(self) -> list[str]:
         """Return the last background-refreshed ``on_status_bar_render`` values.
 
         Called from both renderers (the live ``FormattedTextControl`` and the
@@ -1056,8 +1056,8 @@ class CLIStatusBarMixin:
         return list(getattr(self, "_status_bar_plugin_values_cache", ()))
 
     def _invoke_status_bar_plugin_hook(
-        self, snapshot: Dict[str, Any]
-    ) -> Optional[List[str]]:
+        self, snapshot: dict[str, Any]
+    ) -> Optional[list[str]]:
         """Call the on_status_bar_render hook and normalize its output.
 
         Only ever called from the background refresh path, never from rendering.
@@ -1079,7 +1079,7 @@ class CLIStatusBarMixin:
         if not isinstance(values, list):
             return None
 
-        normalized: List[str] = []
+        normalized: list[str] = []
         for value in values:
             try:
                 # Callbacks may expose compact scalar state without formatting it
@@ -1117,9 +1117,9 @@ class CLIStatusBarMixin:
             return
 
         done = threading.Event()
-        outcome: Dict[str, Optional[List[str]]] = {}
+        outcome: dict[str, Optional[list[str]]] = {}
 
-        def _run(snapshot: Dict[str, Any]) -> None:
+        def _run(snapshot: dict[str, Any]) -> None:
             try:
                 outcome["value"] = self._invoke_status_bar_plugin_hook(snapshot)
             except Exception:
