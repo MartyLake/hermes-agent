@@ -959,7 +959,8 @@ DEFAULT_CONFIG = {
         # CLI/TUI status bar fields. Non-empty = only listed fields show (built-in order kept,
         # config controls visibility not ordering); empty = default set. Available: model,
         # context_detail, context_pct, cache_hit, latency, tps, compressions, bg_tasks,
-        # bg_processes, bg_subagents, goal, git_branch (⎇ current branch, opt-in only), duration,
+        # bg_processes, bg_subagents, goal, git_branch (⎇ current branch, opt-in only), duration, cost,
+        # review_cost (background memory/skill review spend, $0.00 until the first review),
         # prompt_elapsed, idle_since, focus, yolo,
         # stash, battery, title, total_tokens (session Σ, opt-in only). Narrow terminals still drop
         # context_detail/prompt_elapsed/idle_since.

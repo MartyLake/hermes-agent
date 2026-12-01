@@ -47,6 +47,43 @@ def _finite(v):
     return None if v is None or v != v or v < 0 or v > 1e6 else v
 
 
+def _cost_label_from_row(row) -> str:
+    """``~$1.23`` for a session row with a positive finite cost, else ``""``. The ``~`` goes
+    only when the row says the amount was billed (``cost_status == "actual"``)."""
+    from decimal import Decimal, InvalidOperation
+
+    from agent.usage_pricing import format_cost_label
+
+    if not row:
+        return ""
+    amount = row.get("actual_cost_usd") or row.get("estimated_cost_usd")
+    if not amount or isinstance(amount, bool):
+        return ""
+    try:
+        value = Decimal(str(amount))
+    except (InvalidOperation, TypeError, ValueError):
+        return ""
+    if not value.is_finite() or value <= 0:
+        return ""
+    label = format_cost_label(value)
+    return label.lstrip("~") if row.get("cost_status") == "actual" else label
+
+
+def _review_cost_label(store, session_id: str) -> str:
+    """``~$1.23`` for the background memory/skill review spend of the session lineage, else ``""``.
+
+    The review fork records its usage only in ``session_model_usage`` under the
+    ``background_review`` task (``record_auxiliary_usage`` never touches the session row), so the
+    row cost leaves it out. Read it through the storage reader's usage repository."""
+    usage = getattr(store, "usage", None) if store is not None else None
+    if usage is None or not session_id:
+        return ""
+    review = usage.auxiliary_usage_by_task(session_id).get("background_review")
+    if review is None or not review.estimated_cost_usd:
+        return "$0.00"  # no review recorded yet: the spend is a true zero, not unknown
+    return _cost_label_from_row({"estimated_cost_usd": review.estimated_cost_usd})
+
+
 class CLIStatusBarMixin:
     """Status bar, spinner, turn-summary, pet pane, and prompt-stash rendering for the
     interactive CLI."""
@@ -222,6 +259,8 @@ class CLIStatusBarMixin:
             "model_short": model_short,
             "duration": format_duration_compact(elapsed_seconds),
             "session_title": self._get_status_bar_session_title(),
+            "session_cost_label": self._get_status_bar_session_cost_label(),
+            "review_cost_label": self._get_status_bar_review_cost_label(),
             "prompt_elapsed": self._format_prompt_elapsed(
                 prompt_start, getattr(self, "_prompt_duration", 0.0), live=turn_live),
             "idle_since": self._format_idle_since(
@@ -428,6 +467,48 @@ class CLIStatusBarMixin:
         self._status_bar_title_cache = title
         self._status_bar_title_checked_at = now
         return title
+
+    def _get_status_bar_session_cost_label(self) -> str:
+        """Cost of the live session row (``~$1.23``), polling state.db at most every 1.5s.
+
+        The classic CLI runs no agent of its own (``GatewayAgent``) and the usage frames carry no
+        cost, but the gateway writes ``estimated_cost_usd`` to the session row after every API
+        call. Same row as the title: the compression tip, so earlier segments, subagent spend
+        and the background review (see ``_get_status_bar_review_cost_label``) are not included.
+        Empty when there is no cost yet or the read fails."""
+        return self._refresh_status_bar_cost_labels()[0]
+
+    def _get_status_bar_review_cost_label(self) -> str:
+        """Spend of the background memory/skill review (``~$1.23``), read in the same poll as the
+        session cost. ``$0.00`` until the first review; empty when the read fails."""
+        return self._refresh_status_bar_cost_labels()[1]
+
+    def _refresh_status_bar_cost_labels(self) -> tuple[str, str]:
+        """``(session, review)`` cost labels, polling state.db at most every 1.5s."""
+        session_id = str(getattr(self, "session_id", "") or "")
+        now = time.monotonic()
+        checked_at = float(getattr(self, "_status_bar_cost_checked_at", 0.0) or 0.0)
+        if getattr(self, "_status_bar_cost_session_id", None) == session_id and now - checked_at < 1.5:
+            return (str(getattr(self, "_status_bar_cost_cache", "") or ""),
+                    str(getattr(self, "_status_bar_review_cost_cache", "") or ""))
+        label = review = ""
+        db = getattr(self, "_session_db", None)
+        if db is not None and session_id:
+            tip_id = self._title_session_id()
+            try:
+                label = _cost_label_from_row(db.get_session(tip_id))
+            except Exception:
+                label = ""
+            try:
+                # The reader opens on the first read above; ``persistence`` is its storage handle.
+                review = _review_cost_label(getattr(db, "persistence", None), tip_id)
+            except Exception:
+                review = ""
+        self._status_bar_cost_session_id = session_id
+        self._status_bar_cost_cache = label
+        self._status_bar_review_cost_cache = review
+        self._status_bar_cost_checked_at = now
+        return label, review
 
     @staticmethod
     def _status_bar_display_width(text: str) -> int:
@@ -1004,7 +1085,8 @@ class CLIStatusBarMixin:
         ``CLI_CONFIG``; no per-render YAML parse). ``None`` = not customized, show everything.
 
         Fields: model, context_detail, context_pct, cache_hit, latency, tps, compressions,
-        bg_tasks, bg_processes, bg_subagents, goal, git_branch (opt-in only), duration,
+        bg_tasks, bg_processes, bg_subagents, goal, git_branch (opt-in only), duration, cost,
+        review_cost,
         prompt_elapsed, idle_since, focus, yolo, stash, battery, title, total_tokens
         (opt-in only). Order is fixed; the config controls visibility only.
         """
@@ -1256,6 +1338,13 @@ class CLIStatusBarMixin:
             add("git_branch", _DIM, f"⎇ {git_branch}")
         if not narrow:
             add("duration", _DIM, duration_label)
+            # "~$??.??" while the row has no cost (yet, or the read failed): the slot stays visible.
+            add("cost", _DIM, snapshot.get("session_cost_label") or "~$??.??")
+            # "$0.00" until the first background memory/skill review; no segment when the
+            # session store cannot be read (no reader, or the read failed).
+            review_cost_label = snapshot.get("review_cost_label")
+            if review_cost_label:
+                add("review_cost", _DIM, f"review {review_cost_label}")
         if wide:
             for name in ("prompt_elapsed", "idle_since"):
                 label = snapshot.get(name)
