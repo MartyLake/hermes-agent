@@ -519,6 +519,36 @@ class CLIInfoMixin:
         ``busy_policy="interrupt_then_dispatch"``, and queued it would only run after the turn it stops."""
         return self._busy_inline_command(text, has_images, ("stop",))
 
+    def _should_handle_skill_command_inline(self, text: str, has_images: bool = False) -> bool:
+        """Return True when a ``/<skill>`` or ``/<bundle>`` should be dispatched while the agent runs.
+
+        Queued raw, the skill only loaded after the foreground turn, so a skill typed to steer the
+        running turn arrived as a new turn. Dispatched inline, its invocation message goes through
+        ``busy_input_mode`` like typed text (``_queue_skill_message``). Built-in, quick and plugin
+        commands keep their own routing."""
+        from cli import (
+            _get_plugin_cmd_handler_names, _looks_like_slash_command, _session_skill_commands, get_skill_bundles)
+        if not text or has_images or not _looks_like_slash_command(text):
+            return False
+        if not getattr(self, "_agent_running", False):
+            return False
+        try:
+            from hermes_cli.commands import resolve_command
+            base_cmd = text.split(None, 1)[0].lower()
+            bare = base_cmd.lstrip("/")
+            if resolve_command(bare) is not None:
+                return False
+            if bare in (getattr(self, "config", None) or {}).get("quick_commands", {}):
+                return False
+            if bare in _get_plugin_cmd_handler_names():
+                return False
+            from hermes_cli import gateway_plugin_commands
+            if gateway_plugin_commands.lookup(self, bare):
+                return False
+            return base_cmd in get_skill_bundles() or base_cmd in _session_skill_commands(self)
+        except Exception:
+            return False
+
     def handle_bang_shell(self, text: str) -> bool:
         """Run a ``!<command>`` submission. Returns True when it was handled.
 

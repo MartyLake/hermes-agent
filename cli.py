@@ -1297,6 +1297,11 @@ class HermesCLI(CLIBacktrackMixin, CLIInitMixin, CLITuiRuntimeMixin, CLIProcessN
             _cprint(f"\033[1;31m{_t('cli.plugin.command_error', error=str(e))}{_RST}")
 
     def _queue_skill_message(self, msg) -> None:
+        # Loaded mid-run by the inline skill dispatch: route it like typed text (steer, queue or
+        # interrupt per busy_input_mode). A turn that ends meanwhile makes steer fall back to queue.
+        if getattr(self, "_agent_running", False) and isinstance(msg, str) and hasattr(self, "_tui_enter_while_busy"):
+            self._tui_enter_while_busy(msg, [], msg)
+            return
         if hasattr(self, '_pending_input'):
             self._pending_input.put(msg)
 
